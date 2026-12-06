@@ -59,7 +59,19 @@ include-package-data = true
 
 [tool.setuptools.package-data]
 "unsloth._vendor.clef" = ["LICENSE", "README.md", "clef_manifest.json"]
-unsloth_cli = ["codex_fallback_prompt.md", "pi_subagent.ts"]
+# The OpenIDEA panel is data read from disk, not a Python package: a wheel must carry
+# every file of it, or `unsloth start openidea` has nothing to install.
+unsloth_cli = [
+    "codex_fallback_prompt.md",
+    "pi_subagent.ts",
+    "openidea_plugin/plugin.toml",
+    "openidea_plugin/settings.schema.json",
+    "openidea_plugin/Cargo.toml",
+    "openidea_plugin/src/*.rs",
+    "openidea_plugin/web/*.html",
+    "openidea_plugin/icons/*.svg",
+    "openidea_plugin/README.md",
+]
 studio = [
     "*.sh",
     "*.ps1",

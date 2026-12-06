@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "studioUrl": {
+      "type": "string",
+      "title": "Unsloth server",
+      "description": "Where the Unsloth server listens; `unsloth start openidea` writes this.",
+      "default": "http://127.0.0.1:8888"
+    },
+    "pollSeconds": {
+      "type": "integer",
+      "title": "Refresh every (seconds)",
+      "description": "How often the panel asks the server for its state while it is open.",
+      "default": 5
+    }
+  }
+}

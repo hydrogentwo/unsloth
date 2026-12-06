@@ -122,6 +122,38 @@ unsloth start claude --model unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS
 | Hermes Agent | `unsloth start hermes` |
 | Pi | `unsloth start pi` |
 | OpenClaw | `unsloth start openclaw` |
+| OpenIDEA | `unsloth start openidea` |
+
+### Unsloth in OpenIDEA
+
+`unsloth start openidea` registers the Unsloth model as an ACP agent and installs the
+Unsloth panel: a tool window beside the editor with the model the server is serving, its
+speed and memory, the loaded models, and a button that opens Studio. The panel follows the
+server `unsloth start openidea` just connected:
+
+```bash
+unsloth start openidea                       # agent + panel, then open the IDE
+unsloth start openidea --install             # refresh only the panel, against the running server
+unsloth start openidea --no-view             # register the agent only
+unsloth start openidea --uninstall           # remove both
+```
+
+The panel is an OpenIDEA plugin (`unsloth.studio`): a web view plus a small WASM
+component, installed into OpenIDEA's plugins folder. The page runs in the IDE's sandbox
+(no network), so the component reads the server's own routes with `host::fetch` -- the
+resident model and memory from `/api/inference/status`, and the speed from the newest
+request in `/api/inference/monitor`, which is where the Studio UI gets its `tok/s` --
+and hands the page one JSON snapshot per refresh.
+
+The server URL is a plugin setting; the API key is a **secret**: OpenIDEA keeps it in the
+system keychain and fills it into the request header, so neither the page nor
+`settings.toml` ever holds it. Paste the key from Unsloth → Settings → API into
+**Settings › Plugins › Unsloth › API key** when the panel asks for one.
+
+The package ships in this repository at `unsloth_cli/openidea_plugin/`. Its CI job
+(`.github/workflows/openidea-plugin-ci.yml`) runs `cargo test` against the plugin SDK's
+mock host, builds the component for `wasm32-wasip2`, and checks it warns nothing;
+`openidea-plugin check` validates the built package as the IDE would install it.
 
 ## 📥 Install
 Unsloth can be used in three ways: **[Unsloth Desktop](https://unsloth.ai/download)**, the desktop app; **[Unsloth Studio](https://unsloth.ai/docs/new/studio/)**, the web UI; or **Unsloth Core**, the code based version.

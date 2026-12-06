@@ -93,6 +93,13 @@ export const SUPPORTED_AGENTS: AgentDetails[] = [
     // Full-color mark from https://antigravity.google/press.
     icon: "antigravity.svg",
   },
+  {
+    id: "openidea",
+    name: "OpenIDEA",
+    docsUrl: "https://github.com/l0ng-ai/openidea",
+    // Registered as an ACP agent in the IDE's own agents folder.
+    icon: "openidea.svg",
+  },
 ];
 
 // Most developers have `code` on PATH, and VS Code is not a terminal agent: offered, never auto-picked.

@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026-present the Unsloth AI Inc. team. All rights reserved.
+
+# The Unsloth panel for OpenIDEA is a Rust component (unsloth_cli/openidea_plugin/),
+# but none of the other Rust workflows compile it: studio-tauri-native-ci.yml builds
+# studio/src-tauri, a different crate in a different workspace, and the plugin is its
+# own standalone package. Without this job the component's unit tests never run and a
+# type error reaches a release, which is exactly what happened while it was written:
+# the static Python checker (tests/openidea_plugin_shim.py) proves every `host::*`
+# name exists, but it cannot type-check, so it passed a `Vec<String>` where
+# `serde_json` wanted `Vec<Value>` and a `contains(&seconds)` on a `&u32`.
+#
+# The plugin's test suite is pure logic against the SDK's mock host, so it needs no
+# GPU, no display and no IDE. It is fast (about 10 s warm) and runs on every change to
+# the package or to this file.
+#
+# It pins the SDK to the tag the package's Cargo.toml names, at the revision that tag
+# resolved to (v0.1.57 = ceb02085). A floating `main` would test against an API the
+# installed IDE may not implement, and a moved tag would silently change the target.
+
+name: Unsloth OpenIDEA plugin CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'unsloth_cli/openidea_plugin/**'
+      - 'unsloth_cli/tests/openidea_plugin_shim.py'
+      - 'unsloth_cli/tests/openidea_plugin/**'
+      - '.github/workflows/openidea-plugin-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'unsloth_cli/openidea_plugin/**'
+      - '.github/workflows/openidea-plugin-ci.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    # Drafts are skipped; ready_for_review above starts the run that tests them.
+    if: github.event.pull_request.draft == false || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable @ 2026-03-27
+        with:
+          targets: wasm32-wasip2
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          # The plugin is its own workspace; key the cache on its manifest, not the
+          # repository's, so an SDK bump starts a fresh cache.
+          workspaces: unsloth_cli/openidea_plugin -> target
+
+      - name: The component's unit tests (against the SDK's mock host)
+        working-directory: unsloth_cli/openidea_plugin
+        # `--locked` is deliberately not used: the package ships no Cargo.lock (it is a
+        # library, and the lock of a plugin is not part of what it installs), so the
+        # first resolution happens here and pins the SDK tag named in Cargo.toml.
+        run: cargo test --no-fail-fast
+
+      # A warning here is a future `-D warnings` failure, and a component is small
+      # enough that there is no excuse for one.
+      - name: No warnings
+        working-directory: unsloth_cli/openidea_plugin
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo build --all-targets
+
+      # The real goal of this job: a component the IDE can load. Building it also proves
+      # the crate compiles for the only target it ships as, which a host `cargo test`
+      # cannot (the SDK's wasm imports are cfg-gated).
+      - name: The component builds for wasm32-wasip2
+        working-directory: unsloth_cli/openidea_plugin
+        run: cargo build --release --target wasm32-wasip2
+
+      - name: The package still agrees with the SDK surface
+        run: python3 unsloth_cli/tests/openidea_plugin_shim.py --verbose

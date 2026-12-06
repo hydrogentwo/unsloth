@@ -179,6 +179,7 @@ const DEFAULT_AGENTS = [
   "pi",
   "vibe",
   "antigravity",
+  "openidea",
 ];
 const DEFAULT_AGENT = "claude";
 

@@ -31,10 +31,14 @@ def test_matches_unsloth_start_subcommands():
         "pi",
         "vibe",
         "antigravity",
+        "openidea",
     )
 
 
-@pytest.mark.parametrize(("agent", "launcher"), [("vscode", "code"), ("antigravity", "agy")])
+@pytest.mark.parametrize(
+    ("agent", "launcher"),
+    [("vscode", "code"), ("antigravity", "agy"), ("openidea", "openidea")],
+)
 def test_detects_agent_by_its_launcher(agent, launcher):
     with patch(
         "utils.coding_agents.shutil.which",

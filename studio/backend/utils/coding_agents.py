@@ -31,10 +31,13 @@ CODING_AGENTS: tuple[str, ...] = (
     "pi",
     "vibe",
     "antigravity",
+    "openidea",
 )
 
 # `unsloth start vscode` edits VS Code's settings; `code` is the launcher an install puts on PATH.
-_EXECUTABLES = {"vscode": "code", "antigravity": "agy"}
+# `unsloth start openidea` writes an OpenIDEA agent file and opens the IDE, whose launcher
+# the `Tools > Install 'openidea' Command` menu action (or the app bundle) provides.
+_EXECUTABLES = {"vscode": "code", "antigravity": "agy", "openidea": "openidea"}
 
 
 def is_deepseek_harness_executable(executable: str, *, allow_execution: bool = True) -> bool:

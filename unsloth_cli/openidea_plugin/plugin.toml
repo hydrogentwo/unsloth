@@ -1,0 +1,54 @@
+# The Unsloth panel for OpenIDEA, installed by `unsloth start openidea`.
+#
+# A web view: `web/index.html` is rendered in a sandboxed frame, which has no network, so
+# the page asks this plugin's code for the server's state (`openidea.postMessage`) and the
+# code fetches it with `host::fetch` and answers with `host::post_view_message`. The URL
+# is a setting here; the API key is a secret, which the IDE keeps in the keychain and
+# fills into the request header, so no file and no page ever holds it.
+id = "unsloth.studio"
+name = "Unsloth"
+version = "0.1.0"
+description = "The Unsloth server at a glance: what it serves, how fast, how much memory it holds, and one click to open Studio."
+authors = ["Unsloth AI"]
+homepage = "https://unsloth.ai"
+license = "Apache-2.0"
+categories = ["ai", "tools"]
+engines.openidea = "^1.3"
+wasm = "dist/plugin.wasm"
+activation = ["on-view:panel"]
+
+# Loopback HTTP keeps the `net:` grant (only plain HTTP to a non-loopback host needs
+# `net.http:`). The panel only ever talks to the Unsloth server on this machine.
+[capabilities]
+required = ["net:127.0.0.1", "secrets"]
+
+[capabilities.reasons]
+"net:127.0.0.1" = "Reads the state of the Unsloth server on this machine to show it in the panel."
+secrets = "Sends Unsloth's API key with those requests, from the keychain."
+
+[[contributes.views]]
+id = "panel"
+title = "Unsloth"
+icon = "icons/unsloth.svg"
+location = "right"
+web = "web/index.html"
+# The page draws its own title row (a live dot, the model, a refresh button), so the
+# IDE's standard tool-window header would say the same thing twice.
+header = "none"
+
+[contributes.settings]
+title = "Unsloth"
+schema = "settings.schema.json"
+
+[[contributes.secrets]]
+name = "apiKey"
+label = "API key"
+description = "Unsloth's API key, from Unsloth → Settings → API. Kept in the system keychain and sent only to the server above."
+
+[[contributes.commands]]
+id = "refresh"
+title = "Unsloth: Refresh Panel"
+
+[[contributes.commands]]
+id = "open-studio"
+title = "Unsloth: Open Studio"

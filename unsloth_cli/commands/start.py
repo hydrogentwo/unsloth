@@ -470,6 +470,25 @@ _LAUNCH_OPTION = typer.Option(
     rich_help_panel = _PANEL_SESSION,
     help = "--no-launch prints the env and command instead (remote shells, WSL).",
 )
+# OpenIDEA-specific switches.
+_OPENIDEA_UNINSTALL_OPTION = typer.Option(
+    False,
+    "--uninstall",
+    rich_help_panel = _PANEL_SESSION,
+    help = "Remove the Unsloth agent and panel from OpenIDEA and exit.",
+)
+_OPENIDEA_VIEW_OPTION = typer.Option(
+    True,
+    "--view/--no-view",
+    rich_help_panel = _PANEL_SESSION,
+    help = "Install the Unsloth tool window (the panel) in OpenIDEA; --no-view registers the agent only.",
+)
+_OPENIDEA_PANEL_ONLY_OPTION = typer.Option(
+    False,
+    "--install",
+    rich_help_panel = _PANEL_SESSION,
+    help = "Install or refresh only the Unsloth panel, against the server already running, and exit.",
+)
 # One normalized "run tools without prompting" switch. Each agent spells this differently and it is easy to forget which is which, so accept every spelling and route to the agent's own mechanism in _yolo_command_flags / the config writers.
 _YOLO_OPTION = typer.Option(
     False,
@@ -5258,10 +5277,12 @@ def _launch(
     install_hint: str,
     unset_env: tuple = (),
     cwd_env: tuple = (),
+    executable: Optional[str] = None,
 ) -> int:
     # Resolve well-known install dirs (~/.local/bin) first, so an already-installed agent not yet on PATH is found instead of prompting a needless reinstall.
     _augment_path_with_install_dirs()
-    executable = _resolve_or_install_agent(command[0], install_hint, shutil.which)
+    if executable is None:
+        executable = _resolve_or_install_agent(command[0], install_hint, shutil.which)
     env, wsl_env_bridge = _wsl_shim_env(command, env, unset_env, cwd_env)
     env = {**env, **{name: os.getcwd() for name in cwd_env}}
     child_env = dict(os.environ)
@@ -5703,6 +5724,7 @@ def _run(
     unset_env: tuple = (),
     clear_screen: bool = False,
     cwd_env: tuple = (),
+    executable: Optional[str] = None,
 ) -> None:
     # Some agents (Pi) render inline from wherever the cursor sits: their first paint assumes a clean screen rather than clearing or entering the alternate screen themselves. Hand them one so the session does not start mid-scroll under our connection output. click.clear() is cross-platform and a no-op when stdout is not a terminal, so transcripts and --no-launch recipes stay intact.
     if launch and clear_screen:
@@ -5729,6 +5751,7 @@ def _run(
             install_hint = install_hint,
             unset_env = unset_env,
             cwd_env = cwd_env,
+            executable = executable,
         )
     except BaseException:
         # Startup succeeded but the agent failed to launch; tear the server down rather than orphan it.
@@ -9214,6 +9237,220 @@ def dsh(
             ),
         }
         _run(base, entry, env, command, launch = launch, install_hint = install_hint)
+
+
+# OpenIDEA has no OpenAI-compatible provider picker: its documented extension point is an
+# ACP agent (`unsloth start openidea`), which appears in New Agent Task beside the
+# built-in agents. It ships as desktop packages (dmg, setup.exe/msi, deb/rpm/AppImage) and
+# a Homebrew cask, with no install script, so this is shown, never run.
+_OPENIDEA_INSTALL_HINT = (
+    "download OpenIDEA from https://openidea.sh (macOS: `brew install --cask "
+    "l0ng-ai/tap/openidea`), then open it once before running `unsloth start openidea`"
+)
+
+def _install_view_panel(config: Path, base: str) -> None:
+    """Install the Unsloth tool window and point it at `base`. Never the key.
+
+    The package is copied into OpenIDEA's plugins folder and the server URL is written
+    into the settings the plugin reads (`[plugins."unsloth.studio"]` in `settings.toml`).
+    The API key is deliberately absent: the plugin declares it as a secret, which the IDE
+    keeps in the system keychain and fills into the request header, so neither the
+    settings file nor anything the page can read ever holds it. The user enters it once in
+    Settings › Plugins (the panel says so, with a button to Studio's API page).
+
+    A failure here never fails the launch: the agent is registered and OpenIDEA opens,
+    and the panel is one command away.
+    """
+    # The panel ships with the CLI; an install that pruned package data has no package.
+    from unsloth_cli import openidea_view
+
+    if not openidea_view.package_dir().is_dir():
+        typer.echo(
+            "Skipped the Unsloth panel: this install of Unsloth does not include it.",
+            err = True,
+        )
+        return
+    try:
+        changed, installed = openidea_view.install_package()
+        settings_path = config / "settings.toml"
+        merged = openidea_view.merge_settings_toml(
+            openidea_view.read_settings_toml(settings_path), base
+        )
+        openidea_view.write_settings_toml(settings_path, merged)
+    except (OSError, ValueError) as exc:
+        typer.echo(
+            f"Couldn't install the Unsloth panel for OpenIDEA ({exc}); the agent is still "
+            "registered and `unsloth start openidea` installs it next time.",
+            err = True,
+        )
+        return
+    typer.echo(
+        ("Installed the Unsloth panel in" if changed else "Already installed the Unsloth panel in")
+        + f" {installed.parent}; it appears as \"Unsloth\" beside the editor."
+    )
+    typer.echo(
+        "The panel sends requests with the key stored in OpenIDEA's keychain; paste it in "
+        "Settings › Plugins › Unsloth if the panel asks for one."
+    )
+
+
+def _remove_view_panel() -> None:
+    """Remove the panel's package; its settings block stays until the next install."""
+    from unsloth_cli import openidea_view
+
+    if openidea_view.remove_package():
+        typer.echo(f"Removed the Unsloth panel from {openidea_view.installed_dir()}.")
+
+
+@start_app.command("openidea", cls = _PassthroughCommand, context_settings = _PASSTHROUGH)
+def openidea(
+    ctx: typer.Context,
+    model: Optional[str] = _MODEL_OPTION,
+    api_key: Optional[str] = _KEY_OPTION,
+    launch: bool = _LAUNCH_OPTION,
+    gguf_variant: Optional[str] = _GGUF_VARIANT_OPTION,
+    max_seq_length: int = _CONTEXT_OPTION,
+    load_in_4bit: bool = _LOAD_4BIT_OPTION,
+    tensor_parallel: bool = _TENSOR_PARALLEL_OPTION,
+    gpu_memory_mode: Optional[Literal["auto", "manual"]] = _GPU_MEMORY_MODE_OPTION,
+    enable_tools: Optional[bool] = _ENABLE_TOOLS_OPTION,
+    tool_call_healing: Optional[bool] = _TOOL_CALL_HEALING_OPTION,
+    tool_call_nudging: Optional[bool] = _TOOL_CALL_NUDGING_OPTION,
+    reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,
+    reasoning_effort: Optional[str] = _REASONING_EFFORT_OPTION,
+    temperature: Optional[float] = _TEMPERATURE_OPTION,
+    top_p: Optional[float] = _TOP_P_OPTION,
+    top_k: Optional[int] = _TOP_K_OPTION,
+    min_p: Optional[float] = _MIN_P_OPTION,
+    repetition_penalty: Optional[float] = _REPETITION_PENALTY_OPTION,
+    presence_penalty: Optional[float] = _PRESENCE_PENALTY_OPTION,
+    serve: bool = _SERVE_OPTION,
+    yolo: bool = _YOLO_OPTION,
+    show_view: bool = _OPENIDEA_VIEW_OPTION,
+    install: bool = _OPENIDEA_PANEL_ONLY_OPTION,
+    uninstall: bool = _OPENIDEA_UNINSTALL_OPTION,
+):
+    """Add Unsloth to OpenIDEA, then open it on this project.
+
+    Registers the Unsloth ACP agent (an agents/unsloth.toml in OpenIDEA's config folder)
+    so the model Unsloth serves appears in New Agent Task as "Unsloth (local model)",
+    installs the Unsloth panel in OpenIDEA's plugins folder (a tool window with the
+    server's model, speed and memory, and a click through to Studio), then launches
+    OpenIDEA on the current folder. --uninstall removes both, and --install refreshes
+    only the panel (against the server already running) without launching anything.
+    """
+    model, ctx.args[:] = _consume_positional_model(model, ctx.args)
+    _reject_as_subagent("openidea", ctx.args)
+    from unsloth_cli import openidea as openidea_support
+
+    config = openidea_support.config_dir()
+    if install:
+        # The server is up (its agent is registered), so the panel can be refreshed
+        # without loading a model. `find_studio_server` answers with a server that
+        # actually responds -- $UNSLOTH_STUDIO_URL, else this install's recorded port --
+        # and falls back to the loopback default the panel already assumes.
+        base = find_studio_server() or "http://127.0.0.1:8888"
+        _install_view_panel(config, base)
+        return
+    path = openidea_support.agent_file(config)
+    if uninstall:
+        removed = openidea_support.remove_agent_file(path)
+        typer.echo(
+            f"Removed {path}." if removed else f"OpenIDEA has no Unsloth agent registered at {path}."
+        )
+        _remove_view_panel()
+        return
+    # Before the model load: OpenIDEA ships as desktop packages with no install script, so a
+    # missing IDE must fail here with the download link, not reach _install_agent (which
+    # would try to run that hint as a command) after loading a model.
+    ide = openidea_support.ide_command(_which_with_install_dirs) if launch else None
+    if launch and ide is None:
+        _fail(
+            "OpenIDEA is not installed. "
+            + _OPENIDEA_INSTALL_HINT[:1].upper()
+            + _OPENIDEA_INSTALL_HINT[1:]
+            + ", or add its `openidea` command to PATH (Tools › Install 'openidea' "
+            "Command in the IDE)."
+        )
+    server_options = ServerOptions(
+        enable_tools = enable_tools,
+        tool_call_healing = tool_call_healing,
+        tool_call_nudging = tool_call_nudging,
+        reasoning = reasoning,
+        reasoning_effort = reasoning_effort,
+        temperature = temperature,
+        top_p = top_p,
+        top_k = top_k,
+        min_p = min_p,
+        repetition_penalty = repetition_penalty,
+        presence_penalty = presence_penalty,
+        carried = _ALL_REQUEST_FIELDS,
+    )
+    base, key, entry = _connect(
+        api_key,
+        model,
+        _load_options(
+            ctx, gguf_variant, max_seq_length, load_in_4bit, tensor_parallel, gpu_memory_mode
+        ),
+        serve = serve,
+        launch = launch,
+        server_options = server_options,
+    )
+    window = entry.get("context_length") or entry.get("max_context_length")
+    tools, _, _ = _vscode_capabilities(base, key, entry)
+    if not tools:
+        typer.echo(
+            f"Warning: {entry['id']} does not advertise tool calls, so the Unsloth agent in "
+            "OpenIDEA can chat but cannot edit files or run commands.",
+            err = True,
+        )
+    if not yolo:
+        typer.echo(
+            "OpenIDEA asks you to approve each file write and command the agent runs; pass "
+            "--yolo to approve them automatically.",
+            err = True,
+        )
+    # The key goes into the 0600 agent file, which the IDE reads; this process's
+    # environment stays clean. A recipe without the key exports it instead, for a
+    # machine that may not share this file.
+    text = openidea_support.agent_file_text(
+        base.rstrip("/"),
+        key,
+        entry["id"],
+        context_length = int(window) if window else None,
+        approve_tools = yolo,
+    )
+    changed = openidea_support.write_agent_file(path, text)
+    typer.echo(
+        ("Registered" if changed else "Already registered")
+        + f" the Unsloth agent for OpenIDEA in {path}."
+    )
+    if show_view:
+        # The panel's data source is the server just connected: its URL is written where
+        # the plugin reads settings, and the package is copied where the IDE reads plugins.
+        # The key is NOT among them -- it is a secret, filled into the request header by
+        # the IDE from the keychain, so neither the page nor settings.toml holds it.
+        _install_view_panel(config, base)
+    if not launch:
+        typer.echo(
+            "OpenIDEA lists it as \"Unsloth (local model)\" in New Agent Task once this file exists; "
+            "restart OpenIDEA if it was already running."
+        )
+    command = [ide, ".", *ctx.args] if ide else ["openidea", ".", *ctx.args]
+    _run(
+        base,
+        entry,
+        # A launch lets the IDE and its bridge read the agent file, so the key stays out of
+        # this process's environment; a recipe exports it for the machine that runs it.
+        {} if launch else openidea_support.agent_env(
+            base, key, entry["id"], int(window) if window else None
+        ),
+        command,
+        launch = launch,
+        install_hint = _OPENIDEA_INSTALL_HINT,
+        # Already resolved above: a bundle launcher is not on PATH, and the hint is prose.
+        executable = ide,
+    )
 
 
 @start_app.command("antigravity", cls = _PassthroughCommand, context_settings = _PASSTHROUGH)

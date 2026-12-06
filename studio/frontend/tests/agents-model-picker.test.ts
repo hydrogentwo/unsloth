@@ -186,7 +186,7 @@ test("an adopted resident model does not use a cached load ID", () => {
   );
 });
 
-test("the shared agent list keeps the nine agents in order", () => {
+test("the shared agent list keeps the agents in order", () => {
   assert.deepEqual(
     SUPPORTED_AGENTS.map((agent) => agent.id),
     [
@@ -200,6 +200,7 @@ test("the shared agent list keeps the nine agents in order", () => {
       "pi",
       "vibe",
       "antigravity",
+      "openidea",
     ],
   );
   assert.equal(detailsFor("codex").name, "OpenAI Codex");

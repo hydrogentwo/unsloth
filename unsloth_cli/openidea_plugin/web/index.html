@@ -1,0 +1,468 @@
+<!doctype html>
+<!--
+  The Unsloth panel's page, rendered by OpenIDEA in an <iframe sandbox="allow-scripts">
+  from its `openidea-plugin:` scheme: an opaque origin with no network and no storage.
+  It therefore never calls the server itself; it asks the plugin's code with
+  `openidea.postMessage` and renders the JSON that arrives with `openidea.onMessage`.
+  Everything is inline and relative: no fonts, no images, no scripts from anywhere --
+  the IDE's CSP would refuse them, and a plugin package must render offline.
+
+  Colours and fonts come from the IDE as CSS variables (--openidea-*), so the panel
+  follows the theme without a reload; the fallbacks keep it legible if a variable is
+  ever absent. SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Unsloth</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ok: var(--openidea-success, #22c55e);
+        --warn: var(--openidea-warning, #f59e0b);
+        --bad: var(--openidea-danger, #ef4444);
+        --muted: var(--openidea-fg-muted, #8b8b93);
+        --line: var(--openidea-border, #2e2e33);
+        --accent: var(--openidea-accent, #6366f1);
+        --bar: var(--openidea-accent, #6366f1);
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: var(--openidea-bg, transparent);
+        color: var(--openidea-fg, #e6e6e9);
+        font: var(--openidea-font-size, 13px) / 1.45 var(--openidea-font-ui, system-ui, sans-serif);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      /* The page draws the tool-window bar: reserve the IDE's corner actions. */
+      header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: var(--openidea-corner-inset-height, 34px);
+        padding: 0 var(--openidea-corner-inset-width, 64px) 0 12px;
+        border-bottom: 1px solid var(--line);
+        flex: none;
+      }
+      header .title { font-weight: 600; letter-spacing: 0.01em; }
+      header .spacer { flex: 1; }
+      .dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: var(--muted);
+        flex: none;
+      }
+      .dot.ok { background: var(--ok); }
+      .dot.warn { background: var(--warn); }
+      .dot.bad { background: var(--bad); }
+      .dot.live { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+      button {
+        font: inherit;
+        color: var(--openidea-fg, #e6e6e9);
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 2px 8px;
+        cursor: pointer;
+      }
+      button:hover { background: var(--openidea-bg-hover, rgba(127, 127, 127, 0.12)); }
+      button.primary {
+        border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+        background: color-mix(in srgb, var(--accent) 16%, transparent);
+      }
+      main {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .muted { color: var(--muted); }
+      .small { font-size: 0.92em; }
+      .mono { font-family: var(--openidea-font-mono, ui-monospace, monospace); }
+      .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        background: var(--openidea-bg-elevated, rgba(127, 127, 127, 0.05));
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .model { font-size: 1.08em; font-weight: 600; }
+      .row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+      .row > span:first-child { color: var(--muted); flex: none; }
+      .row > span:last-child { text-align: right; min-width: 0; }
+      .spark { width: 100%; height: 34px; display: block; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 0.92em;
+        max-width: 100%;
+      }
+      .badge {
+        font-size: 0.8em;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border-radius: 4px;
+        padding: 0 5px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+      }
+      .banner {
+        border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line));
+        background: color-mix(in srgb, var(--warn) 12%, transparent);
+        border-radius: 8px;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .banner.error { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+      .banner .actions { display: flex; gap: 6px; }
+      .hidden { display: none !important; }
+      ul.loaded { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+      ul.loaded li { display: flex; gap: 6px; align-items: baseline; }
+      ul.loaded li::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); flex: none; transform: translateY(-2px); }
+      footer.skeleton { display: flex; flex-direction: column; gap: 8px; }
+      .sk { height: 12px; border-radius: 6px; background: var(--openidea-bg-hover, rgba(127,127,127,.14)); animation: pulse 1.4s ease-in-out infinite; }
+      .sk.w40 { width: 40%; } .sk.w70 { width: 70%; } .sk.w55 { width: 55%; } .sk.tall { height: 40px; }
+      @keyframes pulse { 50% { opacity: .45; } }
+      @media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span id="state-dot" class="dot" title="Not connected yet"></span>
+      <span class="title">Unsloth</span>
+      <span class="spacer"></span>
+      <button id="refresh" type="button" title="Ask the server for its state now">Refresh</button>
+    </header>
+
+    <main>
+      <footer id="skeleton" class="skeleton">
+        <div class="sk w40"></div>
+        <div class="sk w70"></div>
+        <div class="sk w55"></div>
+      </footer>
+
+      <div id="setup" class="banner hidden">
+        <span id="setup-text">The panel holds no API key yet.</span>
+        <span class="muted small">
+          Copy the key from Unsloth → Settings → API, then paste it into
+          Settings → Plugins → Unsloth → API key. The IDE keeps it in the system keychain,
+          so the panel never sees it; Settings → API shows it to its owner.
+        </span>
+        <div class="actions"><button id="setup-open" class="primary" type="button">Open Studio</button></div>
+      </div>
+
+      <div id="error" class="banner error hidden">
+        <span id="error-text"></span>
+        <span class="muted small">Is the Unsloth server running? <span class="mono">unsloth studio</span> starts it.</span>
+        <div class="actions"><button id="error-retry" type="button">Try again</button></div>
+      </div>
+
+      <section id="summary" class="card hidden">
+        <div class="row">
+          <span class="model ellipsis" id="model-name">—</span>
+          <span class="badge" id="engine-badge"></span>
+        </div>
+        <div class="row small">
+          <span>Engine</span><span id="engine">—</span>
+        </div>
+        <div class="row small">
+          <span>Context</span><span id="context">—</span>
+        </div>
+        <div class="row small">
+          <span>Speed</span><span id="speed">—</span>
+        </div>
+        <svg id="spark" class="spark hidden" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Tokens per second, recent samples">
+          <path id="spark-fill" fill="none" stroke="var(--bar)" stroke-width="1.4" vector-effect="non-scaling-stroke" />
+        </svg>
+        <div class="row small">
+          <span>Memory</span><span id="memory">—</span>
+        </div>
+        <div class="row small">
+          <span>Requests</span><span id="running">none running</span>
+        </div>
+      </section>
+
+      <section id="loaded-card" class="card hidden">
+        <div class="row small"><span>Loaded models</span><span class="muted" id="loaded-count"></span></div>
+        <ul class="loaded" id="loaded"></ul>
+      </section>
+
+      <section id="queue-card" class="banner hidden">
+        <span id="queue-text"></span>
+      </section>
+
+      <div class="chips" id="chips"></div>
+
+      <section class="card">
+        <div class="row small"><span>Server</span><span class="mono ellipsis" id="server-url">—</span></div>
+        <div class="row small"><span>Last update</span><span id="updated">—</span></div>
+        <div class="actions"><button id="open-studio" class="primary" type="button">Open Studio</button></div>
+      </section>
+    </main>
+
+    <script>
+      // The page's whole life: ask for a snapshot, paint it, ask again after the
+      // server's own interval (or the user's Refresh), and say plainly when the server
+      // is not there. Nothing here touches a network API; `openidea` is the only bridge.
+      const api = window.openidea;
+      const $ = (id) => document.getElementById(id);
+      // A path separator, built with RegExp so this inline script needs no escaping.
+      const RE_SLASH = new RegExp("[" + String.fromCharCode(92) + String.fromCharCode(92) + "/]");
+      const samples = [];      // { tps, at } of the last minutes, for the sparkline
+      const SPARK_POINTS = 60;
+      let pollTimer = null;
+      let lastPayload = null;
+      let everPainted = false;
+      let refreshing = false;
+
+      function send(request) {
+        if (!api || typeof api.postMessage !== "function") return;
+        api.postMessage(JSON.stringify(request));
+      }
+
+      function askForState() {
+        if (refreshing) return;
+        refreshing = true;
+        send({ op: "state" });
+        // A plugin call that never answers (a hung request) must not freeze the panel.
+        setTimeout(() => { refreshing = false; }, 12000);
+      }
+
+
+      function fmtTokens(value) {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) return "—";
+        if (n >= 1_000_000) return (n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1) + "M";
+        if (n >= 1_000) return Math.round(n / 1_000) + "K";
+        return String(Math.round(n));
+      }
+
+      function fmtBytes(bytes) {
+        const n = Number(bytes);
+        if (!Number.isFinite(n) || n <= 0) return null;
+        const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+        let i = 0, v = n;
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+        return v.toFixed(v >= 100 || i < 2 ? 0 : 1) + " " + units[i];
+      }
+
+      function shortName(id) {
+        if (typeof id !== "string" || !id) return "—";
+        // `unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL` -> `Qwen3.8-27B-GGUF` (+ its quant)
+        const [repo, variant] = id.split(":");
+        const name = repo.split(RE_SLASH).pop();
+        return variant ? name + " · " + variant : name;
+      }
+
+      function paintSparkline() {
+        const svg = $("spark");
+        const path = $("spark-fill");
+        const values = samples.map((s) => s.tps).filter((v) => Number.isFinite(v) && v >= 0);
+        if (values.length < 2) { svg.classList.add("hidden"); return; }
+        const max = Math.max(...values, 1);
+        const step = 100 / (SPARK_POINTS - 1);
+        const offset = SPARK_POINTS - values.length;
+        const points = values.map((v, i) => {
+          const x = (i + offset) * step;
+          const y = 29 - (v / max) * 27;
+          return x.toFixed(2) + "," + y.toFixed(2);
+        });
+        path.setAttribute("d", "M" + points.join(" L"));
+        path.setAttribute("aria-label", "Tokens per second, peak " + max.toFixed(1));
+        svg.classList.remove("hidden");
+      }
+
+      function setDot(kind, title) {
+        const dot = $("state-dot");
+        dot.className = "dot " + kind;
+        dot.title = title;
+      }
+
+      function hideBanners() {
+        $("setup").classList.add("hidden");
+        $("error").classList.add("hidden");
+        $("skeleton").classList.add("hidden");
+      }
+
+      function paint(payload) {
+        refreshing = false;
+        lastPayload = payload;
+        everPainted = true;
+        hideBanners();
+        // The component posts the fields flat on the payload (see `status_state` in
+        // src/lib.rs); `status` holds only when an older component nested them.
+        const status = payload.status || payload;
+        const state = status.state || "unknown";
+        $("summary").classList.remove("hidden");
+
+        const modelName = status.model ? shortName(status.model) : "No model loaded";
+        $("model-name").textContent = modelName;
+        $("model-name").title = status.model || "";
+        $("engine").textContent = status.engine || "—";
+        $("engine-badge").textContent = state === "generating" ? "generating" : status.loaded ? "ready" : "idle";
+        $("context").textContent = status.contextLength ? fmtTokens(status.contextLength) + " tokens" : "—";
+
+        if (Number.isFinite(Number(status.tokensPerSecond)) && Number(status.tokensPerSecond) > 0) {
+          $("speed").textContent = Number(status.tokensPerSecond).toFixed(1) + " tok/s";
+          $("speed").title = "The newest request's measured rate";
+        } else {
+          $("speed").textContent = status.loaded ? "no requests yet" : "—";
+        }
+
+        // `residentMib` is the model's own buffers; the server says whether that is GPU
+        // or system RAM, and says nothing (`null`) when it cannot tell.
+        const resident =
+          Number(status.residentMib) > 0 ? fmtBytes(Number(status.residentMib) * 1024 * 1024) : null;
+        if (!resident) {
+          $("memory").textContent = "—";
+        } else if (status.residentOnGpu === true) {
+          $("memory").textContent = resident + " GPU";
+        } else if (status.residentOnGpu === false) {
+          $("memory").textContent = resident + " RAM";
+        } else {
+          $("memory").textContent = resident;
+        }
+
+        const running = Number(status.runningRequests) || 0;
+        $("running").textContent =
+          running === 0 ? "none running" : running === 1 ? "1 running" : running + " running";
+
+        // A sparkline is a picture of the last minutes; only keep real samples.
+        const tps = Number(status.tokensPerSecond);
+        if (status.loaded && Number.isFinite(tps) && tps > 0) {
+          samples.push({ tps, at: Date.now() });
+          while (samples.length > SPARK_POINTS) samples.shift();
+        }
+        paintSparkline();
+
+        const loaded = Array.isArray(status.models) ? status.models : [];
+        if (loaded.length) {
+          $("loaded-card").classList.remove("hidden");
+          $("loaded-count").textContent = loaded.length > 1 ? loaded.length + " at once" : "";
+          const list = $("loaded");
+          list.replaceChildren(
+            ...loaded.map((id) => {
+              const li = document.createElement("li");
+              const span = document.createElement("span");
+              span.className = "ellipsis mono small";
+              span.textContent = shortName(id);
+              span.title = id;
+              li.append(span);
+              return li;
+            }),
+          );
+        } else {
+          $("loaded-card").classList.add("hidden");
+        }
+
+        if (status.loadInFlight) {
+          $("queue-card").classList.remove("hidden");
+          $("queue-text").textContent = "A model is loading. This panel follows it.";
+        } else {
+          $("queue-card").classList.add("hidden");
+        }
+
+        const chips = $("chips");
+        const tags = [];
+        if (status.vision) tags.push("vision");
+        if (status.diffusion) tags.push("diffusion");
+        if (status.audio) tags.push("audio");
+        if (status.contextLength) tags.push(fmtTokens(status.contextLength) + " ctx");
+        chips.replaceChildren(
+          ...tags.map((tag) => {
+            const span = document.createElement("span");
+            span.className = "chip muted";
+            span.textContent = tag;
+            return span;
+          }),
+        );
+
+        $("server-url").textContent = payload.url || "—";
+        $("server-url").title = payload.url || "";
+        $("updated").textContent = "just now";
+
+        if (state === "generating") setDot("ok live", "Replying to a request");
+        else if (state === "serving") setDot("ok live", "Serving " + (status.model || "a model"));
+        else if (state === "loading") setDot("warn live", "Loading a model");
+        else setDot("", "No model loaded");
+
+        scheduleNext(payload.pollSeconds);
+      }
+
+      function showSetup(payload) {
+        refreshing = false;
+        everPainted = true;
+        hideBanners();
+        $("summary").classList.add("hidden");
+        $("setup").classList.remove("hidden");
+        $("server-url").textContent = (payload && payload.url) || "—";
+        setDot("warn", "No API key yet");
+        scheduleNext(payload && payload.pollSeconds);
+      }
+
+      function showError(message, payload) {
+        refreshing = false;
+        // Keep the last good picture while the next request may still fail; a first
+        // load shows the error card alone.
+        hideBanners();
+        if (!everPainted) $("summary").classList.add("hidden");
+        $("error").classList.remove("hidden");
+        $("error-text").textContent = message || "The Unsloth server did not answer.";
+        setDot("bad", message || "The server did not answer");
+        $("updated").textContent = "not reachable";
+        $("server-url").textContent = (payload && payload.url) || "—";
+        scheduleNext((payload && payload.pollSeconds) || 10);
+      }
+
+      function scheduleNext(seconds) {
+        if (pollTimer) clearTimeout(pollTimer);
+        const wait = Math.max(2, Math.min(120, Number(seconds) || 5)) * 1000;
+        pollTimer = setTimeout(askForState, wait);
+      }
+
+
+      $("refresh").addEventListener("click", () => { askForState(); });
+      $("error-retry").addEventListener("click", () => { askForState(); });
+      $("setup-open").addEventListener("click", () => send({ op: "open-studio" }));
+      $("open-studio").addEventListener("click", () => send({ op: "open-studio" }));
+      // The frame only becomes visible when the tool window does; ask at once then.
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) askForState();
+      });
+
+      if (api && typeof api.onMessage === "function") {
+        api.onMessage((text) => {
+          let payload;
+          try {
+            payload = JSON.parse(String(text));
+          } catch (err) {
+            showError("The plugin sent something this page cannot read.");
+            return;
+          }
+          if (payload.error === "no-key") return showSetup(payload);
+          if (payload.error) return showError(payload.error, payload);
+          paint(payload);
+        });
+      } else {
+        // OpenIDEA always injects `openidea` before this script runs; if a page were
+        // opened outside the IDE, say so instead of waiting forever.
+        hideBanners();
+        showError("This page is a panel inside OpenIDEA; open it from the Unsloth tool window.");
+      }
+
+      askForState();
+    </script>
+  </body>
+</html>

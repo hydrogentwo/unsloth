@@ -314,7 +314,7 @@ def _register_command(app, name):
             start_app,
             name = "start",
             help = "Start a coding agent (Claude, Codex, OpenClaw, OpenCode, Hermes, Pi, dsh, Vibe, "
-            "VS Code, Antigravity) against Unsloth.",
+            "VS Code, Antigravity, OpenIDEA) against Unsloth.",
         )
     elif name == "mcp":
         from unsloth_cli.commands.mcp import mcp_app

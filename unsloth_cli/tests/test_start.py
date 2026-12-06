@@ -9065,6 +9065,86 @@ def test_vibe_env_compaction_threshold_fits_the_window(window):
     assert low <= models[0]["auto_compact_threshold"] <= high
 
 
+def _openidea_capture(monkeypatch):
+    captured = {}
+
+    def run(command, env = None, **kwargs):
+        captured["command"] = command
+        captured["env"] = env
+        return SimpleNamespace(returncode = 0)
+
+    monkeypatch.setattr(start.subprocess, "run", run)
+    monkeypatch.setattr(start, "_managed_node_tools", lambda: None)
+    # The tests never install the IDE; its launcher is what the command resolves.
+    monkeypatch.setattr(
+        start, "_which_with_install_dirs", lambda name: "/usr/local/bin/openidea" if name == "openidea" else None
+    )
+
+    def resolve_or_install(name, install_hint, resolver):
+        return "/usr/local/bin/openidea"
+
+    monkeypatch.setattr(start, "_resolve_or_install_agent", resolve_or_install)
+    return captured
+
+
+def test_openidea_writes_the_agent_file_and_opens_the_ide(fake_studio, tmp_path, monkeypatch):
+    import tomllib
+
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    captured = _openidea_capture(monkeypatch)
+    result = CliRunner().invoke(start.start_app, ["openidea", "--yolo"])
+    assert result.exit_code == 0, result.output
+    path = tmp_path / "openidea" / "agents" / "unsloth.toml"
+    config = tomllib.loads(path.read_text())
+    assert config["name"] == "Unsloth (local model)"
+    assert config["args"][-1] == "--yolo"
+    assert config["env"]["UNSLOTH_STUDIO_URL"] == BASE
+    assert config["env"]["UNSLOTH_OPENIDEA_MODEL"] == MODEL["id"]
+    assert config["env"]["UNSLOTH_OPENIDEA_CONTEXT"] == str(MODEL["context_length"])
+    assert config["env"]["UNSLOTH_API_KEY"].startswith("sk-unsloth-")
+    assert captured["command"] == ["/usr/local/bin/openidea", "."]
+    # The key travels in the 0600 agent file, never in the IDE's environment.
+    assert "UNSLOTH_API_KEY" not in (captured["env"] or {})
+    assert "UNSLOTH_OPENIDEA_MODEL" not in (captured["env"] or {})
+    if os.name != "nt":
+        assert (path.stat().st_mode & 0o777) == 0o600
+
+
+def test_openidea_no_launch_prints_the_agent_environment(fake_studio, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    result = CliRunner().invoke(start.start_app, ["openidea", "--no-launch"])
+    assert result.exit_code == 0, result.output
+    _assert_env_set(result.output, "UNSLOTH_STUDIO_URL", BASE)
+    _assert_env_set(result.output, "UNSLOTH_OPENIDEA_MODEL", MODEL["id"])
+    _assert_env_set(result.output, "UNSLOTH_API_KEY", "sk-unsloth-feedfacefeedface")
+    assert "openidea ." in _launch_command(result.output) or _launch_command(result.output)[-1] == "."
+
+
+def test_openidea_uninstall_removes_only_the_agent_file(fake_studio, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    agents = tmp_path / "openidea" / "agents"
+    agents.mkdir(parents = True)
+    (agents / "unsloth.toml").write_text("name = 'x'\n")
+    (agents / "mine.toml").write_text("name = 'mine'\n")
+    result = CliRunner().invoke(start.start_app, ["openidea", "--uninstall"])
+    assert result.exit_code == 0, result.output
+    assert not (agents / "unsloth.toml").exists()
+    assert (agents / "mine.toml").exists()
+
+
+def test_openidea_rewrite_drops_an_old_yolo_and_key(fake_studio, tmp_path, monkeypatch):
+    import tomllib
+
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    _openidea_capture(monkeypatch)
+    runner = CliRunner()
+    assert runner.invoke(start.start_app, ["openidea", "--yolo"]).exit_code == 0
+    assert runner.invoke(start.start_app, ["openidea"]).exit_code == 0
+    config = tomllib.loads((tmp_path / "openidea" / "agents" / "unsloth.toml").read_text())
+    assert "--yolo" not in config["args"]
+    assert "UNSLOTH_OPENIDEA_YOLO" not in config["env"]
+
+
 def test_antigravity_launch_routes_selected_model_without_editing_user_settings(
     fake_studio, monkeypatch
 ):
@@ -12980,3 +13060,152 @@ def test_hermes_carries_only_referenced_mcp_secrets_into_the_session_env(
 )
 def test_claude_compacts_with_bounded_headroom_on_large_windows(window, pct):
     assert start.claude_autocompact_pct(window) == pct
+
+
+def test_openidea_missing_ide_fails_before_loading_a_model(fake_studio, tmp_path, monkeypatch):
+    seq = []
+    monkeypatch.setattr(start, "_connect", lambda *a, **k: seq.append("connect"))
+    monkeypatch.setattr(start, "_which_with_install_dirs", lambda _: None)
+    result = CliRunner().invoke(start.start_app, ["openidea"])
+    assert result.exit_code != 0
+    assert "OpenIDEA is not installed" in result.output
+    assert "openidea.sh" in result.output
+    # No model may be loaded for an IDE that cannot be opened.
+    assert seq == []
+
+
+def test_openidea_uninstall_works_without_the_ide_installed(fake_studio, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    monkeypatch.setattr(start, "_which_with_install_dirs", lambda _: None)
+    result = CliRunner().invoke(start.start_app, ["openidea", "--uninstall"])
+    assert result.exit_code == 0, result.output
+    assert "no Unsloth agent registered" in result.output
+
+
+def test_openidea_launches_a_resolved_bundle_launcher_without_re_resolving(
+    fake_studio, tmp_path, monkeypatch
+):
+    from unsloth_cli import openidea as openidea_support
+
+    # A /Applications bundle launcher is not on PATH; _launch must use it as given.
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    captured = _openidea_capture(monkeypatch)
+    bundle = "/Applications/OpenIDEA.app/Contents/Resources/bin/openidea"
+    monkeypatch.setattr(start, "_which_with_install_dirs", lambda name: None)
+    monkeypatch.setattr(openidea_support, "ide_command", lambda which: bundle)
+
+    def never(name, hint, resolver):
+        raise AssertionError("the resolved launcher must not be looked up again")
+
+    monkeypatch.setattr(start, "_resolve_or_install_agent", never)
+    result = CliRunner().invoke(start.start_app, ["openidea"])
+    assert result.exit_code == 0, result.output
+    assert captured["command"] == [bundle, "."]
+
+
+# --- the Unsloth panel (an OpenIDEA web view) -----------------------------------------
+
+
+def _openidea_panel_dirs(monkeypatch, tmp_path):
+    """Point both the IDE's folders at tmp_path, so a run writes nothing real."""
+    monkeypatch.setenv("OPENIDEA_CONFIG_DIR", str(tmp_path / "openidea"))
+    monkeypatch.setenv("OPENIDEA_PLUGINS_DIR", str(tmp_path / "plugins"))
+    return tmp_path / "openidea" / "settings.toml", tmp_path / "plugins" / "unsloth.studio"
+
+
+def test_openidea_installs_the_panel_beside_the_agent(fake_studio, tmp_path, monkeypatch):
+    import tomllib
+
+    settings_path, panel = _openidea_panel_dirs(monkeypatch, tmp_path)
+    _openidea_capture(monkeypatch)
+    result = CliRunner().invoke(start.start_app, ["openidea"])
+    assert result.exit_code == 0, result.output
+    # The package is where the IDE reads plugins, pointing at its version.
+    assert (panel / "active").read_text() == "0.1.0"
+    assert (panel / "0.1.0" / "plugin.toml").is_file()
+    assert (panel / "0.1.0" / "web" / "index.html").is_file()
+    assert "Installed the Unsloth panel" in result.output
+    # The panel follows the server just connected ...
+    settings = tomllib.loads(settings_path.read_text())
+    assert settings["plugins"]["unsloth.studio"]["studioUrl"] == BASE
+    # ... and never sees the key: it is a secret in the IDE's keychain, so no file, and
+    # nothing the page can read, holds it.
+    assert "sk-unsloth" not in settings_path.read_text()
+    agent = tomllib.loads((tmp_path / "openidea" / "agents" / "unsloth.toml").read_text())
+    assert agent["env"]["UNSLOTH_API_KEY"].startswith("sk-unsloth-")
+
+
+def test_openidea_no_view_registers_the_agent_only(fake_studio, tmp_path, monkeypatch):
+    settings_path, panel = _openidea_panel_dirs(monkeypatch, tmp_path)
+    _openidea_capture(monkeypatch)
+    result = CliRunner().invoke(start.start_app, ["openidea", "--no-view"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "openidea" / "agents" / "unsloth.toml").is_file()
+    assert not panel.exists()
+    assert not settings_path.exists()
+
+
+def test_openidea_rewrites_the_panel_url_when_the_server_moves(fake_studio, tmp_path, monkeypatch):
+    import tomllib
+
+    settings_path, _ = _openidea_panel_dirs(monkeypatch, tmp_path)
+    settings_path.parent.mkdir(parents = True)
+    settings_path.write_text(
+        '[appearance]\ntheme = "dark"\n\n[plugins."unsloth.studio"]\n'
+        'studioUrl = "http://127.0.0.1:9999"\npollSeconds = 5\n',
+        encoding = "utf-8",
+    )
+    _openidea_capture(monkeypatch)
+    result = CliRunner().invoke(start.start_app, ["openidea"])
+    assert result.exit_code == 0, result.output
+    settings = tomllib.loads(settings_path.read_text())
+    assert settings["appearance"] == {"theme": "dark"}
+    assert settings["plugins"]["unsloth.studio"]["studioUrl"] == BASE
+    assert settings_path.read_text().count('[plugins."unsloth.studio"]') == 1
+
+
+def test_openidea_uninstall_removes_the_panel_too(fake_studio, tmp_path, monkeypatch):
+    _, panel = _openidea_panel_dirs(monkeypatch, tmp_path)
+    _openidea_capture(monkeypatch)
+    assert CliRunner().invoke(start.start_app, ["openidea"]).exit_code == 0
+    assert panel.is_dir()
+    result = CliRunner().invoke(start.start_app, ["openidea", "--uninstall"])
+    assert result.exit_code == 0, result.output
+    assert not panel.exists()
+    assert not (tmp_path / "openidea" / "agents" / "unsloth.toml").exists()
+    assert "Removed the Unsloth panel" in result.output
+
+
+def test_openidea_install_refreshes_only_the_panel_and_never_loads_a_model(
+    fake_studio, tmp_path, monkeypatch
+):
+    import tomllib
+
+    settings_path, panel = _openidea_panel_dirs(monkeypatch, tmp_path)
+    captured = _openidea_capture(monkeypatch)
+    # `--install` talks to the server already running, so it is not launched or resolved.
+    monkeypatch.setattr(start, "find_studio_server", lambda *a, **k: "http://127.0.0.1:9123")
+    result = CliRunner().invoke(start.start_app, ["openidea", "--install"])
+    assert result.exit_code == 0, result.output
+    assert "command" not in captured  # nothing was launched
+    assert (panel / "0.1.0" / "plugin.toml").is_file()
+    settings = tomllib.loads(settings_path.read_text())
+    assert settings["plugins"]["unsloth.studio"]["studioUrl"] == "http://127.0.0.1:9123"
+    # The agent file is the launch path's job; `--install` leaves it alone.
+    assert not (tmp_path / "openidea" / "agents" / "unsloth.toml").exists()
+
+
+def test_a_panel_failure_never_fails_the_openidea_launch(fake_studio, tmp_path, monkeypatch):
+    _openidea_panel_dirs(monkeypatch, tmp_path)
+    captured = _openidea_capture(monkeypatch)
+
+    def broken(*args, **kwargs):
+        raise OSError("read-only plugins folder")
+
+    monkeypatch.setattr("unsloth_cli.openidea_view.install_package", broken)
+    result = CliRunner().invoke(start.start_app, ["openidea"])
+    assert result.exit_code == 0, result.output
+    assert "Couldn't install the Unsloth panel" in result.output
+    # The agent is registered and the IDE still opens.
+    assert (tmp_path / "openidea" / "agents" / "unsloth.toml").is_file()
+    assert captured["command"] == ["/usr/local/bin/openidea", "."]

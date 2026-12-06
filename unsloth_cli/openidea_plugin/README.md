@@ -51,13 +51,16 @@ the manifest declares (`tag = "v0.1.57"`, API 1.20); a rebuild after an IDE upda
 bump both together.
 
 `dist/plugin.wasm` is **not** checked in: it is a build artifact. `openidea-plugin check`
-fails on a source tree without it, which is expected until `build` has run.
+fails on a source tree without it, which is expected until `build` has run. Only a
+release that ships the panel has to build it; `.github/workflows/openidea-plugin-ci.yml`
+runs `cargo test` and a `wasm32-wasip2` build on every change here.
 
-In this repository, `unsloth_cli/tests/test_openidea_view.py` holds the package to the
-same contract without Rust: the manifest rules, the offline page, and
-`unsloth_cli/tests/openidea_plugin_shim.py`, which checks `src/lib.rs` against
+The Python side runs without any Rust: `unsloth_cli/tests/test_openidea_view.py` holds
+the manifest rules and the offline page, and
+`unsloth_cli/tests/openidea_plugin_shim.py` checks `src/lib.rs` against
 [`sdk_surface.json`](../tests/openidea_plugin/sdk_surface.json) -- the SDK's public
-surface at the pinned tag.
+surface at the pinned tag. The shim is a name check, not a type check: it passes code
+that does not compile, so `cargo test` above is the gate.
 
 ## Manifest, in brief
 

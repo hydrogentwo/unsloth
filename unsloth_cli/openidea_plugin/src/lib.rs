@@ -22,7 +22,7 @@
 //! grants this manifest declares, and every field is optional so a newer or older server
 //! only costs the panel a dash, never the request.
 
-use openidea_plugin::views::{Body, View, ViewEvent, Viewport, Views};
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{host, register_plugin, Error, HttpRequest, HttpResponse, Invocation, Plugin};
 
 /// The view id from `plugin.toml` (`[[contributes.views]] id = "panel"`).
@@ -62,7 +62,7 @@ impl UnslothPanel {
     fn poll_seconds(&self) -> u32 {
         host::setting_number(SETTING_POLL_SECONDS)
             .map(|seconds| seconds.round() as u32)
-            .filter(|seconds| (2..=120).contains(&seconds))
+            .filter(|seconds| (2..=120).contains(seconds))
             .unwrap_or(DEFAULT_POLL_SECONDS)
     }
 
@@ -322,7 +322,12 @@ fn status_state(
         "model": active,
         // Everything answering requests, or -- on a server too old for `serving` -- what
         // it says is resident, so the list never goes empty while a model is loaded.
-        "models": serde_json::Value::Array(if serving_list.is_empty() { loaded.clone() } else { serving_list }),
+        "models": serde_json::Value::Array(
+            if serving_list.is_empty() { loaded } else { serving_list }
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
         "loadInFlight": in_flight,
         "engine": status.get("engine").and_then(|value| value.as_str()),
         "contextLength": context_length,
@@ -381,7 +386,19 @@ mod tests {
         })
     }
 
-    fn row(state: &str, rate: Option<f64>, updated_at: f64) -> serde_json::Value {
+    /// The same route while nothing is resident: `_monitor_active_model` answers null.
+    fn idle_monitor_body(rows: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "status": "idle",
+            "active_model": null,
+            "context_length": null,
+            "entries": rows,
+        })
+    }
+
+    /// One `/monitor` entry. The rate is a `Value` so a test can pass `null` for a
+    /// request that has not reported one yet, as the server does.
+    fn row(state: &str, rate: serde_json::Value, updated_at: f64) -> serde_json::Value {
         serde_json::json!({ "status": state, "tok_per_sec": rate, "updated_at": updated_at })
     }
 
@@ -396,7 +413,7 @@ mod tests {
         assert_eq!(state["model"], "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL");
         assert_eq!(state["contextLength"], 32768);
         assert_eq!(state["engine"], "llama.cpp");
-        assert_eq!(state["residentMib"], 18432);
+        assert_eq!(state["residentMib"], 18432.0);
         assert_eq!(state["residentOnGpu"], true);
         // What answers requests, not everything merely resident (Mistral is behind it).
         assert_eq!(state["models"], serde_json::json!(["unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL"]));
@@ -444,10 +461,11 @@ mod tests {
         assert_eq!(status_state(&empty, None)["state"], "idle");
         let loading = status_state(
             &serde_json::json!({ "loaded": [], "serving": [], "loading": ["unsloth/Qwen3.8-27B-GGUF"] }),
-            Some(&monitor_body("idle", serde_json::json!([]))),
+            Some(&idle_monitor_body(serde_json::json!([]))),
         );
         assert_eq!(loading["state"], "loading");
-        // Nothing to name yet, so the page shows its spinner text, not a blank model.
+        // Nothing is resident yet, so the panel shows its loading text rather than
+        // naming a model that is only being loaded.
         assert!(loading["model"].is_null());
     }
 

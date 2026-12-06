@@ -150,9 +150,10 @@ system keychain and fills it into the request header, so neither the page nor
 `settings.toml` ever holds it. Paste the key from Unsloth → Settings → API into
 **Settings › Plugins › Unsloth › API key** when the panel asks for one.
 
-The package ships in this repository at `unsloth_cli/openidea_plugin/`; `cargo test` in
-that directory runs its unit tests against the plugin SDK's mock host, and
-`openidea-plugin check` validates it as the IDE would install it.
+The package ships in this repository at `unsloth_cli/openidea_plugin/`. Its CI job
+(`.github/workflows/openidea-plugin-ci.yml`) runs `cargo test` against the plugin SDK's
+mock host, builds the component for `wasm32-wasip2`, and checks it warns nothing;
+`openidea-plugin check` validates the built package as the IDE would install it.
 
 ## 📥 Install
 Unsloth can be used in three ways: **[Unsloth Desktop](https://unsloth.ai/download)**, the desktop app; **[Unsloth Studio](https://unsloth.ai/docs/new/studio/)**, the web UI; or **Unsloth Core**, the code based version.

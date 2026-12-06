@@ -3,16 +3,20 @@
 
 """Check the panel's Rust and page against the OpenIDEA plugin SDK they target.
 
-No Rust toolchain is available in CI here, and even `cargo` would need the network to fetch
-the pinned SDK, so this script does the part of a compile that review cannot do. It reads
+This is the fast, offline half of a compile: it reads
 `openidea_plugin/sdk_surface.json` -- the SDK's public surface transcribed from the exact
 tag `Cargo.toml` pins (v0.1.57, plugin API 1.20) -- and fails when `src/lib.rs` names
 anything that release does not have: a renamed `host::*` function, a `Plugin` method that
 changed, a `View` constructor that moved. It also holds the manifest and the page to what
 the component implements.
 
-The golden check is `cargo test` in `unsloth_cli/openidea_plugin/`; this runs on every
-`pytest` so a mismatch with the IDE cannot land unreviewed.
+**It is not a type check, and its passing must not be read as one.** It caught a renamed
+`host::refresh_view`; it did not catch a `Vec<String>` passed where `serde_json` wanted
+`Vec<Value>`, nor `contains(&seconds)` on a `&u32`, both of which broke the build. Only a
+compiler finds those, so `.github/workflows/openidea-plugin-ci.yml` runs `cargo test`
+against the same tag on every change to the package and is the check that gates a merge.
+This stays because it also covers the manifest and the page, needs no toolchain, and runs
+in the `pytest` suites a contributor already has open.
 
 Usage: `python unsloth_cli/tests/openidea_plugin_shim.py [--verbose]`
 Exit 0 when everything agrees, 1 with a report when it does not.
